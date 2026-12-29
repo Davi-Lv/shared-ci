@@ -24,6 +24,9 @@ Workflow central reutilizável (`workflow_call`) para aplicar o **Quality Gate, 
 | `has_firestore` | boolean | `false` | Verifica existência de `firestore.rules` |
 | `has_env_example` | boolean | `true` | Verifica existência de `.env.example` |
 | `run_codeql` | boolean | `true` | Executa CodeQL |
+| `run_semgrep` | boolean | `true` | Executa Semgrep (`p/default`, `p/typescript`, `p/react`) |
+| `run_osv` | boolean | `true` | Executa Google OSV-Scanner nas dependências |
+| `run_madge` | boolean | `true` | Detecta imports circulares em `src_dir` |
 | `run_typecheck` | boolean | `true` | Roda `npm run typecheck` (ou `npx tsc --noEmit`) |
 | `run_lint` | boolean | `true` | Roda `npm run lint` se o script existir |
 | `run_build` | boolean | `true` | Executa build de produção |

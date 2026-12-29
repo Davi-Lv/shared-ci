@@ -33,6 +33,21 @@ on:
         required: false
         type: boolean
         default: true
+      run_semgrep:
+        description: Executa análise estática rápida de segurança e padrões (Semgrep)
+        required: false
+        type: boolean
+        default: true
+      run_osv:
+        description: Executa varredura de CVEs em dependências (Google OSV-Scanner)
+        required: false
+        type: boolean
+        default: true
+      run_madge:
+        description: Executa detecção de dependências circulares (Madge)
+        required: false
+        type: boolean
+        default: true
       run_typecheck:
         description: Executa checagem estática de tipos (TypeScript)
         required: false
@@ -103,7 +118,6 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
 
   codeql-analysis:
     name: 🔒 2. Análise Semântica de Segurança (CodeQL)
@@ -218,6 +232,18 @@ jobs:
           fi
         continue-on-error: true
 
+      - name: Detector de Imports Circulares (Madge)
+        if: ${{ inputs.run_madge }}
+        env:
+          SRC_DIR: ${{ inputs.src_dir }}
+        run: |
+          if [ ! -d "$SRC_DIR" ]; then
+            echo "Diretório $SRC_DIR não encontrado; pulando Madge."
+            exit 0
+          fi
+          npx --yes madge@latest --circular "$SRC_DIR"
+        continue-on-error: true
+
   links-and-assets:
     name: 🔗 5. Links Quebrados & Fiscal de Mídias
     runs-on: ubuntu-latest
@@ -300,6 +326,36 @@ jobs:
         run: npm audit --audit-level=high
         continue-on-error: true
 
+  semgrep-scan:
+    name: 🧪 8b. Segurança & Padrões (Semgrep)
+    if: ${{ inputs.run_semgrep }}
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Executar Semgrep (Default, TS & React)
+        run: semgrep scan --config p/default --config p/typescript --config p/react --error
+        continue-on-error: true
+
+  osv-scan:
+    name: 🛡️ 8c. Supply Chain & CVEs (OSV-Scanner)
+    if: ${{ inputs.run_osv }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Executar Google OSV-Scanner
+        uses: google/osv-scanner-action/osv-scanner-action@v2.8.1
+        with:
+          scan-args: |-
+            --recursive
+            ./
+        continue-on-error: true
+
   build-production:
     name: 🚀 9. Simulação de Deploy (Build)
     needs: [lint-and-architecture]
@@ -340,6 +396,18 @@ jobs:
           NEXT_TELEMETRY_DISABLED: '1'
         run: $BUILD_COMMAND
 
+      # Reaproveita o .next nos jobs seguintes para evitar compilar 3 vezes
+      - name: Publicar Artefato de Build (Next.js)
+        if: ${{ inputs.is_nextjs }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: next-build
+          path: |
+            ${{ inputs.working_dir }}/.next
+            !${{ inputs.working_dir }}/.next/cache
+          if-no-files-found: warn
+          retention-days: 1
+
   bundle-analysis:
     name: 📊 10. Análise de Bundle Size (Next.js)
     needs: [build-production]
@@ -349,35 +417,11 @@ jobs:
       run:
         working-directory: ${{ inputs.working_dir }}
     steps:
-      - name: Checkout do Repositório
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Baixar Artefato de Build (Next.js)
+        uses: actions/download-artifact@v4
         with:
-          node-version: ${{ inputs.node_version }}
-          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
-          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
-
-      - name: Instalar Dependências
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
-
-      - name: Preparar Variáveis de Ambiente Mock
-        run: |
-          if [ -f .env.example ] && [ ! -f .env.local ]; then
-            cp .env.example .env.local
-          fi
-
-      - name: Gerar Estatísticas do Bundle
-        env:
-          BUILD_COMMAND: ${{ inputs.build_command }}
-          NEXT_TELEMETRY_DISABLED: '1'
-        run: $BUILD_COMMAND
+          name: next-build
+          path: ${{ inputs.working_dir }}/.next
 
       - name: Publicar Resumo do Bundle no Step Summary
         run: |
@@ -391,7 +435,7 @@ jobs:
             }
           '
           echo "## 📦 Relatório de Bundle Size" >> "$GITHUB_STEP_SUMMARY"
-          echo "Compilação concluída com sucesso. Mapa de assets por rota exportado no artefato." >> "$GITHUB_STEP_SUMMARY"
+          echo "Compilação reaproveitada do job build-production. Mapa de assets por rota exportado no artefato." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Salvar Artefato do Bundle Size
         uses: actions/upload-artifact@v4
@@ -433,7 +477,15 @@ jobs:
             cp .env.example .env.local
           fi
 
+      - name: Baixar Artefato de Build (Next.js)
+        if: ${{ inputs.is_nextjs }}
+        uses: actions/download-artifact@v4
+        with:
+          name: next-build
+          path: ${{ inputs.working_dir }}/.next
+
       - name: Compilar Aplicação
+        if: ${{ !inputs.is_nextjs }}
         env:
           BUILD_COMMAND: ${{ inputs.build_command }}
           NEXT_TELEMETRY_DISABLED: '1'
