@@ -620,7 +620,9 @@ jobs:
               const browser = await chromium.launch();
               const errors = [];
               for (const route of routes) {
-                const page = await browser.newPage();
+                // @axe-core/playwright exige browser.newContext() explícito em vez de browser.newPage()
+                const context = await browser.newContext();
+                const page = await context.newPage();
                 const url = baseUrl + (route.startsWith("/") ? route : "/" + route);
                 page.on("pageerror", (e) => errors.push("[pageerror] " + route + ": " + e.message));
                 page.on("console", (msg) => {
@@ -635,7 +637,7 @@ jobs:
                 for (const v of severe) {
                   errors.push("[axe:" + v.impact + "] " + route + ": " + v.id + " (" + v.help + ")");
                 }
-                await page.close();
+                await context.close();
               }
               await browser.close();
               if (errors.length > 0) {
