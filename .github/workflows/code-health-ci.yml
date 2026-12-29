@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: '20'
+      working_dir:
+        description: Diretório onde fica o package.json (use '.' para raiz ou ex. 'app' para subpasta)
+        required: false
+        type: string
+        default: '.'
       is_nextjs:
         description: Ativa checagens específicas de Next.js (ex. análise de bundle .next)
         required: false
@@ -121,6 +126,10 @@ jobs:
     name: 📐 3. Lint, Arquitetura & Tipos
     if: ${{ inputs.run_lint || inputs.run_typecheck }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # Executa comandos Node na subpasta configurada (suporta monorepos como app/)
+        working-directory: ${{ inputs.working_dir }}
     steps:
       - name: Checkout do Repositório
         uses: actions/checkout@v4
@@ -130,7 +139,8 @@ jobs:
         with:
           node-version: ${{ inputs.node_version }}
           # Evita falha do setup-node em projetos que ainda não versionaram package-lock.json
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
 
       - name: Instalar Dependências
         run: |
@@ -164,6 +174,9 @@ jobs:
   code-quality:
     name: 🔍 4. Quality Gate (Knip & JSCPD)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_dir }}
     steps:
       - name: Checkout do Repositório
         uses: actions/checkout@v4
@@ -172,7 +185,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
 
       - name: Instalar Dependências
         run: |
@@ -214,20 +228,26 @@ jobs:
       - name: Verificar Links Quebrados (Lychee)
         uses: lycheeverse/lychee-action@v2
         with:
-          args: --verbose --no-progress './${{ inputs.src_dir }}**/*.{tsx,ts,jsx,js}' './${{ inputs.public_dir }}**/*.json'
+          args: --verbose --no-progress './${{ inputs.working_dir != '.' && format('{0}/', inputs.working_dir) || '' }}${{ inputs.src_dir }}**/*.{tsx,ts,jsx,js}' './${{ inputs.working_dir != '.' && format('{0}/', inputs.working_dir) || '' }}${{ inputs.public_dir }}**/*.json'
         continue-on-error: true
 
       - name: Fiscalizar Tamanho de Imagens Estáticas
         env:
+          WORK_DIR: ${{ inputs.working_dir }}
           PUBLIC_DIR: ${{ inputs.public_dir }}
           MAX_IMAGE_KB: ${{ inputs.max_image_kb }}
         run: |
-          if [ ! -d "$PUBLIC_DIR" ]; then
-            echo "Diretório $PUBLIC_DIR não encontrado; pulando fiscalização de imagens."
+          if [ "$WORK_DIR" = "." ]; then
+            TARGET_DIR="$PUBLIC_DIR"
+          else
+            TARGET_DIR="${WORK_DIR}/${PUBLIC_DIR}"
+          fi
+          if [ ! -d "$TARGET_DIR" ]; then
+            echo "Diretório $TARGET_DIR não encontrado; pulando fiscalização de imagens."
             exit 0
           fi
-          echo "Verificando imagens acima de ${MAX_IMAGE_KB}KB em ${PUBLIC_DIR}..."
-          find "$PUBLIC_DIR" -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" \) -size +"${MAX_IMAGE_KB}"k -exec ls -lh {} + | awk '{print "ALERTA: Imagem pesada detectada: "$9" ("$5")"}'
+          echo "Verificando imagens acima de ${MAX_IMAGE_KB}KB em ${TARGET_DIR}..."
+          find "$TARGET_DIR" -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" \) -size +"${MAX_IMAGE_KB}"k -exec ls -lh {} + | awk '{print "ALERTA: Imagem pesada detectada: "$9" ("$5")"}'
 
   env-guard:
     name: 📋 6. Validador de Variáveis de Ambiente
@@ -264,6 +284,9 @@ jobs:
   security-audit:
     name: 📦 8. Auditoria de Dependências (NPM Audit)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_dir }}
     steps:
       - name: Checkout do Repositório
         uses: actions/checkout@v4
@@ -283,6 +306,9 @@ jobs:
     # Permite rodar o build mesmo quando lint-and-architecture for pulado pelas flags
     if: ${{ inputs.run_build && !cancelled() && (needs.lint-and-architecture.result == 'success' || needs.lint-and-architecture.result == 'skipped') }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_dir }}
     steps:
       - name: Checkout do Repositório
         uses: actions/checkout@v4
@@ -291,7 +317,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
 
       - name: Instalar Dependências
         run: |
@@ -318,6 +345,9 @@ jobs:
     needs: [build-production]
     if: ${{ inputs.is_nextjs && inputs.run_build && needs.build-production.result == 'success' }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_dir }}
     steps:
       - name: Checkout do Repositório
         uses: actions/checkout@v4
@@ -326,7 +356,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
 
       - name: Instalar Dependências
         run: |
@@ -366,7 +397,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bundle-size-report
-          path: bundle-report/
+          path: ${{ inputs.working_dir }}/bundle-report/
           retention-days: 30
 
   lighthouse-audit:
@@ -374,6 +405,9 @@ jobs:
     needs: [build-production]
     if: ${{ inputs.run_lighthouse && inputs.run_build && needs.build-production.result == 'success' }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_dir }}
     steps:
       - name: Checkout do Repositório
         uses: actions/checkout@v4
@@ -382,7 +416,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
 
       - name: Instalar Dependências
         run: |
