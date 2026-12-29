@@ -23,10 +23,16 @@ Workflow central reutilizável (`workflow_call`) para aplicar o **Quality Gate, 
 | `is_nextjs` | boolean | `false` | Ativa análise de bundle `.next` |
 | `has_firestore` | boolean | `false` | Verifica existência de `firestore.rules` |
 | `has_env_example` | boolean | `true` | Verifica existência de `.env.example` |
-| `run_codeql` | boolean | `true` | Executa CodeQL |
+| `run_codeql` | boolean | `false` | Executa CodeQL (exige repo público ou GitHub Advanced Security) |
 | `run_semgrep` | boolean | `true` | Executa Semgrep (`p/default`, `p/typescript`, `p/react`) |
+| `strict_semgrep` | boolean | `false` | Faz Semgrep bloquear o CI em erros |
 | `run_osv` | boolean | `true` | Executa Google OSV-Scanner nas dependências |
+| `strict_osv` | boolean | `false` | Faz OSV-Scanner bloquear o CI em CVEs |
 | `run_madge` | boolean | `true` | Detecta imports circulares em `src_dir` |
+| `strict_madge` | boolean | `false` | Faz Madge bloquear o CI em imports circulares |
+| `run_tests` | boolean | `true` | Roda `npm test` se existir script de teste real |
+| `run_smoke` | boolean | `false` | Roda smoke test Playwright + Axe após o build |
+| `smoke_routes` | string | `'/'` | Rotas separadas por espaço testadas no smoke test |
 | `run_typecheck` | boolean | `true` | Roda `npm run typecheck` (ou `npx tsc --noEmit`) |
 | `run_lint` | boolean | `true` | Roda `npm run lint` se o script existir |
 | `run_build` | boolean | `true` | Executa build de produção |

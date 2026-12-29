@@ -29,25 +29,55 @@ on:
         type: boolean
         default: true
       run_codeql:
-        description: Executa análise semântica de segurança (CodeQL)
+        description: Executa análise CodeQL (requer repo público ou GitHub Advanced Security)
         required: false
         type: boolean
-        default: true
+        default: false
       run_semgrep:
         description: Executa análise estática rápida de segurança e padrões (Semgrep)
         required: false
         type: boolean
         default: true
+      strict_semgrep:
+        description: Faz o Semgrep bloquear o CI quando encontrar problemas ERROR
+        required: false
+        type: boolean
+        default: false
       run_osv:
         description: Executa varredura de CVEs em dependências (Google OSV-Scanner)
         required: false
         type: boolean
         default: true
+      strict_osv:
+        description: Faz o OSV-Scanner bloquear o CI quando encontrar CVEs
+        required: false
+        type: boolean
+        default: false
       run_madge:
         description: Executa detecção de dependências circulares (Madge)
         required: false
         type: boolean
         default: true
+      strict_madge:
+        description: Faz o Madge bloquear o CI quando encontrar imports circulares
+        required: false
+        type: boolean
+        default: false
+      run_tests:
+        description: Executa npm test automaticamente se houver script test real no package.json
+        required: false
+        type: boolean
+        default: true
+      run_smoke:
+        description: Executa smoke test de runtime com Playwright e Axe após o build
+        required: false
+        type: boolean
+        default: false
+      smoke_routes:
+        description: Rotas separadas por espaço testadas no smoke test (ex. '/ /login')
+        required: false
+        type: string
+        default: '/'
       run_typecheck:
         description: Executa checagem estática de tipos (TypeScript)
         required: false
@@ -242,7 +272,7 @@ jobs:
             exit 0
           fi
           npx --yes madge@latest --circular "$SRC_DIR"
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.strict_madge }}
 
   links-and-assets:
     name: 🔗 5. Links Quebrados & Fiscal de Mídias
@@ -307,27 +337,8 @@ jobs:
           fi
           echo "firestore.rules presente e validado."
 
-  security-audit:
-    name: 📦 8. Auditoria de Dependências (NPM Audit)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ${{ inputs.working_dir }}
-    steps:
-      - name: Checkout do Repositório
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ inputs.node_version }}
-
-      - name: Auditoria de Vulnerabilidades
-        run: npm audit --audit-level=high
-        continue-on-error: true
-
   semgrep-scan:
-    name: 🧪 8b. Segurança & Padrões (Semgrep)
+    name: 🧪 8. Segurança & Padrões (Semgrep)
     if: ${{ inputs.run_semgrep }}
     runs-on: ubuntu-latest
     container:
@@ -338,10 +349,10 @@ jobs:
 
       - name: Executar Semgrep (Default, TS & React)
         run: semgrep scan --config p/default --config p/typescript --config p/react --error
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.strict_semgrep }}
 
   osv-scan:
-    name: 🛡️ 8c. Supply Chain & CVEs (OSV-Scanner)
+    name: 🛡️ 8b. Supply Chain & CVEs (OSV-Scanner)
     if: ${{ inputs.run_osv }}
     runs-on: ubuntu-latest
     steps:
@@ -354,7 +365,56 @@ jobs:
           scan-args: |-
             --recursive
             ./
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.strict_osv }}
+
+  unit-tests:
+    name: ✅ 8c. Testes Automatizados
+    if: ${{ inputs.run_tests }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_dir }}
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Verificar se existe script de teste real
+        id: check-test
+        run: |
+          if [ ! -f package.json ]; then
+            echo "has_test=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const t = p.scripts?.test || "";
+            const isReal = t.length > 0 && !t.includes("no test specified");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `has_test=${isReal}\n`);
+          '
+
+      - name: Setup Node.js
+        if: ${{ steps.check-test.outputs.has_test == 'true' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
+
+      - name: Instalar Dependências
+        if: ${{ steps.check-test.outputs.has_test == 'true' }}
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Executar Testes
+        if: ${{ steps.check-test.outputs.has_test == 'true' }}
+        env:
+          CI: 'true'
+        run: npm test
 
   build-production:
     name: 🚀 9. Simulação de Deploy (Build)
@@ -496,3 +556,111 @@ jobs:
           START_COMMAND: ${{ inputs.start_command }}
           LIGHTHOUSE_URL: ${{ inputs.lighthouse_url }}
         run: npx --yes @lhci/cli@0.14.x autorun --collect.startServerCommand="$START_COMMAND" --collect.url="$LIGHTHOUSE_URL" --collect.numberOfRuns=1 --upload.target=temporary-public-storage || true
+
+  smoke-test:
+    name: 🌐 12. Smoke Test & Acessibilidade (Playwright + Axe)
+    needs: [build-production]
+    if: ${{ inputs.run_smoke && inputs.run_build && needs.build-production.result == 'success' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_dir }}
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ hashFiles(format('{0}/package-lock.json', inputs.working_dir)) != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ inputs.working_dir }}/package-lock.json
+
+      - name: Instalar Dependências
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Preparar Variáveis de Ambiente Mock
+        run: |
+          if [ -f .env.example ] && [ ! -f .env.local ]; then
+            cp .env.example .env.local
+          fi
+
+      - name: Baixar Artefato de Build (Next.js)
+        if: ${{ inputs.is_nextjs }}
+        uses: actions/download-artifact@v4
+        with:
+          name: next-build
+          path: ${{ inputs.working_dir }}/.next
+
+      - name: Compilar Aplicação
+        if: ${{ !inputs.is_nextjs }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build_command }}
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: $BUILD_COMMAND
+
+      - name: Instalar Playwright e Axe em diretório isolado
+        # Isolado em /tmp para não exigir Playwright no package.json de cada projeto
+        run: |
+          mkdir -p /tmp/smoke-runner
+          cd /tmp/smoke-runner
+          npm init -y > /dev/null
+          npm install --no-save playwright @axe-core/playwright
+          npx playwright install --with-deps chromium
+
+      - name: Executar Smoke Test nas Rotas Principais
+        env:
+          START_COMMAND: ${{ inputs.start_command }}
+          BASE_URL: ${{ inputs.lighthouse_url }}
+          SMOKE_ROUTES: ${{ inputs.smoke_routes }}
+        run: |
+          $START_COMMAND > /tmp/smoke-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 60); do
+            if curl -fsS "$BASE_URL" > /dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          NODE_PATH=/tmp/smoke-runner/node_modules node -e '
+            const { chromium } = require("playwright");
+            const AxeBuilder = require("@axe-core/playwright").default;
+            (async () => {
+              const baseUrl = process.env.BASE_URL.replace(/\/$/, "");
+              const routes = (process.env.SMOKE_ROUTES || "/").split(/\s+/).filter(Boolean);
+              const browser = await chromium.launch();
+              const errors = [];
+              for (const route of routes) {
+                const page = await browser.newPage();
+                const url = baseUrl + (route.startsWith("/") ? route : "/" + route);
+                page.on("pageerror", (e) => errors.push(`[pageerror] ${route}: ${e.message}`));
+                page.on("console", (msg) => {
+                  if (msg.type() === "error") errors.push(`[console.error] ${route}: ${msg.text()}`);
+                });
+                const res = await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
+                if (!res || res.status() >= 500) {
+                  errors.push(`[http] ${route}: status ${res ? res.status() : "sem resposta"}`);
+                }
+                const axe = await new AxeBuilder({ page }).analyze();
+                const severe = axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
+                for (const v of severe) {
+                  errors.push(`[axe:${v.impact}] ${route}: ${v.id} (${v.help})`);
+                }
+                await page.close();
+              }
+              await browser.close();
+              if (errors.length > 0) {
+                console.error("Falhas no Smoke Test:\n" + errors.join("\n"));
+                process.exit(1);
+              }
+              console.log("Smoke test OK nas rotas:", routes.join(", "));
+            })();
+          '

@@ -27,3 +27,9 @@ jobs:
           VERSION="1.7.12"
           curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz" | tar -xz actionlint
           ./actionlint -color
+
+      - name: Instalar e executar zizmor (segurança dos workflows)
+        run: |
+          VERSION="1.33.1"
+          curl -sSfL "https://github.com/zizmorcore/zizmor/releases/download/v${VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" | tar -xz zizmor
+          ./zizmor .github/workflows/
