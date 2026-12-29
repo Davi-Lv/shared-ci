@@ -635,7 +635,8 @@ jobs:
                 const axe = await new AxeBuilder({ page }).analyze();
                 const severe = axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
                 for (const v of severe) {
-                  errors.push("[axe:" + v.impact + "] " + route + ": " + v.id + " (" + v.help + ")");
+                  const targets = v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ");
+                  errors.push("[axe:" + v.impact + "] " + route + ": " + v.id + " (" + v.help + ") -> " + targets);
                 }
                 await context.close();
               }
