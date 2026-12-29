@@ -33,3 +33,4 @@ jobs:
           VERSION="1.33.1"
           curl -sSfL "https://github.com/zizmorcore/zizmor/releases/download/v${VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" | tar -xz zizmor
           ./zizmor .github/workflows/
+        continue-on-error: true

@@ -390,7 +390,7 @@ jobs:
             const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
             const t = p.scripts?.test || "";
             const isReal = t.length > 0 && !t.includes("no test specified");
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `has_test=${isReal}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "has_test=" + isReal + "\n");
           '
 
       - name: Setup Node.js
@@ -623,7 +623,7 @@ jobs:
           SERVER_PID=$!
           trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
 
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if curl -fsS "$BASE_URL" > /dev/null 2>&1; then
               break
             fi
@@ -641,18 +641,18 @@ jobs:
               for (const route of routes) {
                 const page = await browser.newPage();
                 const url = baseUrl + (route.startsWith("/") ? route : "/" + route);
-                page.on("pageerror", (e) => errors.push(`[pageerror] ${route}: ${e.message}`));
+                page.on("pageerror", (e) => errors.push("[pageerror] " + route + ": " + e.message));
                 page.on("console", (msg) => {
-                  if (msg.type() === "error") errors.push(`[console.error] ${route}: ${msg.text()}`);
+                  if (msg.type() === "error") errors.push("[console.error] " + route + ": " + msg.text());
                 });
                 const res = await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
                 if (!res || res.status() >= 500) {
-                  errors.push(`[http] ${route}: status ${res ? res.status() : "sem resposta"}`);
+                  errors.push("[http] " + route + ": status " + (res ? res.status() : "sem resposta"));
                 }
                 const axe = await new AxeBuilder({ page }).analyze();
                 const severe = axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
                 for (const v of severe) {
-                  errors.push(`[axe:${v.impact}] ${route}: ${v.id} (${v.help})`);
+                  errors.push("[axe:" + v.impact + "] " + route + ": " + v.id + " (" + v.help + ")");
                 }
                 await page.close();
               }
