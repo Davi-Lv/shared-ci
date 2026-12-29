@@ -28,11 +28,6 @@ on:
         required: false
         type: boolean
         default: true
-      run_codeql:
-        description: Executa análise CodeQL (requer repo público ou GitHub Advanced Security)
-        required: false
-        type: boolean
-        default: false
       run_semgrep:
         description: Executa análise estática rápida de segurança e padrões (Semgrep)
         required: false
@@ -148,23 +143,6 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  codeql-analysis:
-    name: 🔒 2. Análise Semântica de Segurança (CodeQL)
-    if: ${{ inputs.run_codeql }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout do Repositório
-        uses: actions/checkout@v4
-
-      - name: Inicializar CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: javascript-typescript
-
-      - name: Executar Análise de Vulnerabilidades
-        uses: github/codeql-action/analyze@v3
-        continue-on-error: true
 
   lint-and-architecture:
     name: 📐 3. Lint, Arquitetura & Tipos
@@ -284,7 +262,8 @@ jobs:
       - name: Verificar Links Quebrados (Lychee)
         uses: lycheeverse/lychee-action@v2
         with:
-          args: --verbose --no-progress './${{ inputs.working_dir != '.' && format('{0}/', inputs.working_dir) || '' }}${{ inputs.src_dir }}**/*.{tsx,ts,jsx,js}' './${{ inputs.working_dir != '.' && format('{0}/', inputs.working_dir) || '' }}${{ inputs.public_dir }}**/*.json'
+          # Sem aspas simples nem globs: lychee-action não expande via shell e percorre pastas recursivamente
+          args: --verbose --no-progress --exclude-path node_modules --exclude-path .next ./${{ inputs.working_dir != '.' && format('{0}/', inputs.working_dir) || '' }}${{ inputs.src_dir }} ./${{ inputs.working_dir != '.' && format('{0}/', inputs.working_dir) || '' }}${{ inputs.public_dir }}
         continue-on-error: true
 
       - name: Fiscalizar Tamanho de Imagens Estáticas

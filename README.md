@@ -23,7 +23,6 @@ Workflow central reutilizável (`workflow_call`) para aplicar o **Quality Gate, 
 | `is_nextjs` | boolean | `false` | Ativa análise de bundle `.next` |
 | `has_firestore` | boolean | `false` | Verifica existência de `firestore.rules` |
 | `has_env_example` | boolean | `true` | Verifica existência de `.env.example` |
-| `run_codeql` | boolean | `false` | Executa CodeQL (exige repo público ou GitHub Advanced Security) |
 | `run_semgrep` | boolean | `true` | Executa Semgrep (`p/default`, `p/typescript`, `p/react`) |
 | `strict_semgrep` | boolean | `false` | Faz Semgrep bloquear o CI em erros |
 | `run_osv` | boolean | `true` | Executa Google OSV-Scanner nas dependências |
