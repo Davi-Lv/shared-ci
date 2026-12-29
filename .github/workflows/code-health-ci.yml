@@ -465,7 +465,9 @@ jobs:
           path: |
             ${{ inputs.working_dir }}/.next
             !${{ inputs.working_dir }}/.next/cache
-          if-no-files-found: warn
+          # upload-artifact@v4 ignora pastas ocultas (prefixo ".") por padrão
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 1
 
   bundle-analysis:
