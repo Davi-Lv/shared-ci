@@ -1,0 +1,411 @@
+name: Shared Quality Gate, Security & Code Health CI
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        description: Versão do Node.js usada nos jobs
+        required: false
+        type: string
+        default: '20'
+      is_nextjs:
+        description: Ativa checagens específicas de Next.js (ex. análise de bundle .next)
+        required: false
+        type: boolean
+        default: false
+      has_firestore:
+        description: Ativa validação de existência do firestore.rules
+        required: false
+        type: boolean
+        default: false
+      has_env_example:
+        description: Ativa validação de existência do .env.example
+        required: false
+        type: boolean
+        default: true
+      run_codeql:
+        description: Executa análise semântica de segurança (CodeQL)
+        required: false
+        type: boolean
+        default: true
+      run_typecheck:
+        description: Executa checagem estática de tipos (TypeScript)
+        required: false
+        type: boolean
+        default: true
+      run_lint:
+        description: Executa linter (ESLint)
+        required: false
+        type: boolean
+        default: true
+      run_build:
+        description: Executa simulação de build de produção
+        required: false
+        type: boolean
+        default: true
+      run_lighthouse:
+        description: Executa auditoria Lighthouse CI após o build
+        required: false
+        type: boolean
+        default: false
+      src_dir:
+        description: Diretório de código-fonte analisado por JSCPD e Lychee
+        required: false
+        type: string
+        default: 'src/'
+      public_dir:
+        description: Diretório de assets estáticos fiscalizado quanto ao tamanho
+        required: false
+        type: string
+        default: 'public/'
+      max_image_kb:
+        description: Tamanho máximo permitido (em KB) para imagens estáticas
+        required: false
+        type: number
+        default: 500
+      build_command:
+        description: Comando de build de produção
+        required: false
+        type: string
+        default: 'npm run build'
+      start_command:
+        description: Comando para subir o servidor durante o Lighthouse CI
+        required: false
+        type: string
+        default: 'npm run start'
+      lighthouse_url:
+        description: URL local auditada pelo Lighthouse CI
+        required: false
+        type: string
+        default: 'http://localhost:3000'
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+jobs:
+  secrets-scan:
+    name: 🛡️ 1. Escudo Anti-Vazamento (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scanner de Credenciais e Segredos
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+  codeql-analysis:
+    name: 🔒 2. Análise Semântica de Segurança (CodeQL)
+    if: ${{ inputs.run_codeql }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Inicializar CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: Executar Análise de Vulnerabilidades
+        uses: github/codeql-action/analyze@v3
+        continue-on-error: true
+
+  lint-and-architecture:
+    name: 📐 3. Lint, Arquitetura & Tipos
+    if: ${{ inputs.run_lint || inputs.run_typecheck }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          # Evita falha do setup-node em projetos que ainda não versionaram package-lock.json
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+
+      - name: Instalar Dependências
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Checagem Estática de Tipagem (TypeScript)
+        if: ${{ inputs.run_typecheck }}
+        run: |
+          # Usa script do projeto quando existir; caso contrário cai para tsc --noEmit se houver tsconfig.json
+          if node -e "const p=require('./package.json'); process.exit(p.scripts?.typecheck ? 0 : 1)"; then
+            npm run typecheck
+          elif [ -f tsconfig.json ]; then
+            npx --yes tsc --noEmit
+          else
+            echo "Sem script typecheck nem tsconfig.json; pulando checagem de tipos."
+          fi
+
+      - name: Validação de Linter (ESLint)
+        if: ${{ inputs.run_lint }}
+        run: |
+          if node -e "const p=require('./package.json'); process.exit(p.scripts?.lint ? 0 : 1)"; then
+            npm run lint
+          else
+            echo "Script lint não encontrado em package.json; pulando ESLint."
+          fi
+
+  code-quality:
+    name: 🔍 4. Quality Gate (Knip & JSCPD)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+
+      - name: Instalar Dependências
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Detector de Código Duplicado (JSCPD)
+        env:
+          # Passa o input via env para evitar injeção de shell em comandos run
+          SRC_DIR: ${{ inputs.src_dir }}
+        run: |
+          if node -e "const p=require('./package.json'); process.exit(p.scripts?.['check:duplication'] ? 0 : 1)"; then
+            npm run check:duplication
+          elif [ -f .jscpd.json ]; then
+            npx --yes jscpd@latest "$SRC_DIR" --config .jscpd.json
+          else
+            npx --yes jscpd@latest "$SRC_DIR" --threshold 5 --ignore "**/node_modules/**,**/.next/**,**/dist/**,**/scripts/**,**/*.css,**/*.module.css,**/*.json"
+          fi
+
+      - name: Detector de Código Morto e Arquivos Órfãos (Knip)
+        run: |
+          if node -e "const p=require('./package.json'); process.exit(p.scripts?.['check:dead-code'] ? 0 : 1)"; then
+            npm run check:dead-code
+          else
+            npx --yes knip@latest
+          fi
+        continue-on-error: true
+
+  links-and-assets:
+    name: 🔗 5. Links Quebrados & Fiscal de Mídias
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Verificar Links Quebrados (Lychee)
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --verbose --no-progress './${{ inputs.src_dir }}**/*.{tsx,ts,jsx,js}' './${{ inputs.public_dir }}**/*.json'
+        continue-on-error: true
+
+      - name: Fiscalizar Tamanho de Imagens Estáticas
+        env:
+          PUBLIC_DIR: ${{ inputs.public_dir }}
+          MAX_IMAGE_KB: ${{ inputs.max_image_kb }}
+        run: |
+          if [ ! -d "$PUBLIC_DIR" ]; then
+            echo "Diretório $PUBLIC_DIR não encontrado; pulando fiscalização de imagens."
+            exit 0
+          fi
+          echo "Verificando imagens acima de ${MAX_IMAGE_KB}KB em ${PUBLIC_DIR}..."
+          find "$PUBLIC_DIR" -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" \) -size +"${MAX_IMAGE_KB}"k -exec ls -lh {} + | awk '{print "ALERTA: Imagem pesada detectada: "$9" ("$5")"}'
+
+  env-guard:
+    name: 📋 6. Validador de Variáveis de Ambiente
+    if: ${{ inputs.has_env_example }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Checar Integridade do Modelo de Variáveis (.env.example)
+        run: |
+          if [ ! -f .env.example ]; then
+            echo "Erro: Arquivo .env.example não encontrado!"
+            exit 1
+          fi
+          echo ".env.example verificado com sucesso."
+
+  firestore-rules:
+    name: 🔐 7. Validação de Regras do Firestore
+    if: ${{ inputs.has_firestore }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Validar Existência do firestore.rules
+        run: |
+          if [ ! -f firestore.rules ]; then
+            echo "Erro: firestore.rules não encontrado!"
+            exit 1
+          fi
+          echo "firestore.rules presente e validado."
+
+  security-audit:
+    name: 📦 8. Auditoria de Dependências (NPM Audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Auditoria de Vulnerabilidades
+        run: npm audit --audit-level=high
+        continue-on-error: true
+
+  build-production:
+    name: 🚀 9. Simulação de Deploy (Build)
+    needs: [lint-and-architecture]
+    # Permite rodar o build mesmo quando lint-and-architecture for pulado pelas flags
+    if: ${{ inputs.run_build && !cancelled() && (needs.lint-and-architecture.result == 'success' || needs.lint-and-architecture.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+
+      - name: Instalar Dependências
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Preparar Variáveis de Ambiente Mock
+        run: |
+          if [ -f .env.example ] && [ ! -f .env.local ]; then
+            cp .env.example .env.local
+          fi
+
+      - name: Compilar Aplicação de Produção
+        env:
+          BUILD_COMMAND: ${{ inputs.build_command }}
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: $BUILD_COMMAND
+
+  bundle-analysis:
+    name: 📊 10. Análise de Bundle Size (Next.js)
+    needs: [build-production]
+    if: ${{ inputs.is_nextjs && inputs.run_build && needs.build-production.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+
+      - name: Instalar Dependências
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Preparar Variáveis de Ambiente Mock
+        run: |
+          if [ -f .env.example ] && [ ! -f .env.local ]; then
+            cp .env.example .env.local
+          fi
+
+      - name: Gerar Estatísticas do Bundle
+        env:
+          BUILD_COMMAND: ${{ inputs.build_command }}
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: $BUILD_COMMAND
+
+      - name: Publicar Resumo do Bundle no Step Summary
+        run: |
+          mkdir -p bundle-report
+          node -e '
+            const fs = require("fs");
+            const manifestPath = ".next/build-manifest.json";
+            if (fs.existsSync(manifestPath)) {
+              const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+              fs.writeFileSync("bundle-report/bundle-sizes.json", JSON.stringify(manifest.pages, null, 2));
+            }
+          '
+          echo "## 📦 Relatório de Bundle Size" >> "$GITHUB_STEP_SUMMARY"
+          echo "Compilação concluída com sucesso. Mapa de assets por rota exportado no artefato." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Salvar Artefato do Bundle Size
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-size-report
+          path: bundle-report/
+          retention-days: 30
+
+  lighthouse-audit:
+    name: ⚡ 11. Auditoria de Performance & SEO (Lighthouse CI)
+    needs: [build-production]
+    if: ${{ inputs.run_lighthouse && inputs.run_build && needs.build-production.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+
+      - name: Instalar Dependências
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Preparar Variáveis de Ambiente Mock
+        run: |
+          if [ -f .env.example ] && [ ! -f .env.local ]; then
+            cp .env.example .env.local
+          fi
+
+      - name: Compilar Aplicação
+        env:
+          BUILD_COMMAND: ${{ inputs.build_command }}
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: $BUILD_COMMAND
+
+      - name: Rodar Lighthouse CI
+        env:
+          START_COMMAND: ${{ inputs.start_command }}
+          LIGHTHOUSE_URL: ${{ inputs.lighthouse_url }}
+        run: npx --yes @lhci/cli@0.14.x autorun --collect.startServerCommand="$START_COMMAND" --collect.url="$LIGHTHOUSE_URL" --collect.numberOfRuns=1 --upload.target=temporary-public-storage || true

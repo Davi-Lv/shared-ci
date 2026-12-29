@@ -1,0 +1,15 @@
+{
+  "threshold": 5,
+  "reporters": ["console", "json"],
+  "output": "./jscpd-report",
+  "ignore": [
+    "**/node_modules/**",
+    "**/.next/**",
+    "**/dist/**",
+    "**/scripts/**",
+    "**/*.css",
+    "**/*.module.css",
+    "**/*.json"
+  ],
+  "absolute": false
+}
